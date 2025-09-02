@@ -149,11 +149,10 @@ func sendRequest(url string, auth *BasicAuthToken) ([]byte, error) {
 		}
 		defer resp.Body.Close()
 
-
 		if attempt <= 10 && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
 			attempt += 1
 			num_failures += 1
-			backoff = 2 ** num_failures - 1
+			backoff = 2**num_failures - 1
 			time.Sleep(backoff)
 			continue
 		}
