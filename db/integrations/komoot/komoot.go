@@ -117,27 +117,49 @@ func (k *KomootApi) buildHeader() *BasicAuthToken {
 
 func sendRequest(url string, auth *BasicAuthToken) ([]byte, error) {
 	client := &http.Client{}
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, err
-	}
+	num_failures := 0
 
-	if auth != nil {
-		auth.Apply(req)
-	}
+	attempt := 1
+	for attempt <= 10 {
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			if attempt <= 10 {
+				attempt += 1
+				continue
+			}
+			return nil, err
+		}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
+		if auth != nil {
+			auth.Apply(req)
+		}
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("error sending request to komoot (%d): %s", resp.StatusCode, string(body))
-	}
+		resp, err := client.Do(req)
+		if err != nil {
+			if attempt <= 10 {
+				attempt += 1
+				continue
+			}
+			return nil, err
+		}
+		defer resp.Body.Close()
 
-	return io.ReadAll(resp.Body)
+
+		if attempt <= 10 && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+			attempt += 1
+			num_failures += 1
+			backoff = 2 ** num_failures - 1
+			time.Sleep(backoff)
+			continue
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			return nil, fmt.Errorf("error sending request to komoot (%d): %s", resp.StatusCode, string(body))
+		}
+
+		return io.ReadAll(resp.Body)
+	}
 }
 
 func (k *KomootApi) Login(email, password string) error {
@@ -156,6 +178,7 @@ func (k *KomootApi) Login(email, password string) error {
 
 	return nil
 }
+
 func (k *KomootApi) fetchTours(page int) ([]KomootTour, error) {
 	currentUri := fmt.Sprintf("https://api.komoot.de/v007/users/%s/tours/?page=%d&sort_field=date&sort_direction=desc&limit=30", k.UserID, page)
 
