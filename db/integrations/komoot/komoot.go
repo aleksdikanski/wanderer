@@ -70,8 +70,9 @@ func SyncKomoot(app core.App) error {
 		}
 		hasNewTours := true
 		page := 0
-		for hasNewTours {
-			tours, err := k.fetchTours(page)
+		totalPages := 0
+		for page <= totalPages {
+			tourResponse, err := k.fetchTours(page)
 			if err != nil {
 				warning := fmt.Sprintf("error fetching tours from komoot: %v\n", err)
 				fmt.Print(warning)
@@ -79,7 +80,11 @@ func SyncKomoot(app core.App) error {
 				continue
 			}
 
-			hasNewTours, err = syncTrailWithTours(app, k, komootIntegration, userId, actorId, tours)
+			totalPages = tourResponse.Page.TotalPages
+
+			tours := tourResponse.Embedded.Tours
+
+			err = syncTrailWithTours(app, k, komootIntegration, userId, actorId, tours)
 			if err != nil {
 				warning := fmt.Sprintf("error syncing komoot tours with trails: %v\n", err)
 				fmt.Print(warning)
@@ -179,8 +184,8 @@ func (k *KomootApi) Login(email, password string) error {
 	return nil
 }
 
-func (k *KomootApi) fetchTours(page int) ([]KomootTour, error) {
-	currentUri := fmt.Sprintf("https://api.komoot.de/v007/users/%s/tours/?page=%d&sort_field=date&sort_direction=desc&limit=30", k.UserID, page)
+func (k *KomootApi) fetchTours(page int) (KomootToursResponse, error) {
+	currentUri := fmt.Sprintf("https://api.komoot.de/v007/users/%s/tours/?page=%d&sort_field=date&sort_direction=desc&limit=100", k.UserID, page)
 
 	body, err := sendRequest(currentUri, k.buildHeader())
 	if err != nil {
@@ -190,13 +195,11 @@ func (k *KomootApi) fetchTours(page int) ([]KomootTour, error) {
 	var data KomootToursResponse
 	json.Unmarshal(body, &data)
 
-	tours := data.Embedded.Tours
-
-	return tours, nil
+	return data, nil
 }
 
 func (k *KomootApi) fetchDetailedTour(tour KomootTour) (*DetailedKomootTour, error) {
-	url := fmt.Sprintf("https://api.komoot.de/v007/tours/%d?_embedded=coordinates,way_types,surfaces,directions,participants,timeline,cover_images&directions=v2&fields=timeline&format=coordinate_array&timeline_highlights_fields=tips,recommenders&page=2", tour.ID)
+	url := fmt.Sprintf("https://api.komoot.de/v007/tours/%d?_embedded=coordinates,way_types,surfaces,directions,participants,timeline,cover_images&directions=v2&fields=timeline&format=coordinate_array&timeline_highlights_fields=tips,recommenders", tour.ID)
 	body, err := sendRequest(url, k.buildHeader())
 	if err != nil {
 		return nil, err
@@ -207,17 +210,15 @@ func (k *KomootApi) fetchDetailedTour(tour KomootTour) (*DetailedKomootTour, err
 	return data, nil
 }
 
-func syncTrailWithTours(app core.App, k *KomootApi, i KomootIntegration, user string, actor string, tours []KomootTour) (bool, error) {
-	hasNewTours := false
+func syncTrailWithTours(app core.App, k *KomootApi, i KomootIntegration, user string, actor string, tours []KomootTour) error {
 	for _, tour := range tours {
 		trails, err := app.FindRecordsByFilter("trails", "external_id = {:id}", "", 1, 0, dbx.Params{"id": strconv.Itoa(int(tour.ID))})
 		if err != nil {
-			return hasNewTours, err
+			return err
 		}
 		if len(trails) != 0 || (tour.Type == "tour_planned" && !i.Planned) || (tour.Type == "tour_recorded" && !i.Completed) {
 			continue
 		}
-		hasNewTours = true
 		detailedTour, err := k.fetchDetailedTour(tour)
 		if err != nil {
 			app.Logger().Warn(fmt.Sprintf("Unable to fetch details for tour '%s': %v", tour.Name, err))
@@ -238,9 +239,8 @@ func syncTrailWithTours(app core.App, k *KomootApi, i KomootIntegration, user st
 			app.Logger().Warn(fmt.Sprintf("Unable to create trail for tour '%s': %v", tour.Name, err))
 			continue
 		}
-
 	}
-	return hasNewTours, nil
+	return nil
 }
 
 func createTrailFromTour(app core.App, k *KomootApi, detailedTour *DetailedKomootTour, gpx *filesystem.File, actor string, wpIds []string) error {
