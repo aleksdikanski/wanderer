@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -68,7 +69,6 @@ func SyncKomoot(app core.App) error {
 			app.Logger().Warn(warning)
 			continue
 		}
-		hasNewTours := true
 		page := 0
 		totalPages := 0
 		for page <= totalPages {
@@ -152,8 +152,9 @@ func sendRequest(url string, auth *BasicAuthToken) ([]byte, error) {
 		if attempt <= 10 && (resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
 			attempt += 1
 			num_failures += 1
-			backoff = 2**num_failures - 1
-			time.Sleep(backoff)
+			backoff := int(math.Pow(2.0, float64(num_failures))) - 1
+			backoff_duration, _ := time.ParseDuration(fmt.Sprintf("%ds", backoff))
+			time.Sleep(backoff_duration)
 			continue
 		}
 
@@ -164,6 +165,7 @@ func sendRequest(url string, auth *BasicAuthToken) ([]byte, error) {
 
 		return io.ReadAll(resp.Body)
 	}
+	return nil, fmt.Errorf("error retrying request to komoot attempts: %d", attempt)
 }
 
 func (k *KomootApi) Login(email, password string) error {
@@ -183,7 +185,7 @@ func (k *KomootApi) Login(email, password string) error {
 	return nil
 }
 
-func (k *KomootApi) fetchTours(page int) (KomootToursResponse, error) {
+func (k *KomootApi) fetchTours(page int) (*KomootToursResponse, error) {
 	currentUri := fmt.Sprintf("https://api.komoot.de/v007/users/%s/tours/?page=%d&sort_field=date&sort_direction=desc&limit=100", k.UserID, page)
 
 	body, err := sendRequest(currentUri, k.buildHeader())
@@ -194,7 +196,7 @@ func (k *KomootApi) fetchTours(page int) (KomootToursResponse, error) {
 	var data KomootToursResponse
 	json.Unmarshal(body, &data)
 
-	return data, nil
+	return &data, nil
 }
 
 func (k *KomootApi) fetchDetailedTour(tour KomootTour) (*DetailedKomootTour, error) {
