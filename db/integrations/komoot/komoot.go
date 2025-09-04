@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -245,6 +246,13 @@ func syncTrailWithTours(app core.App, k *KomootApi, i KomootIntegration, user st
 }
 
 func createTrailFromTour(app core.App, k *KomootApi, detailedTour *DetailedKomootTour, gpx *filesystem.File, actor string, wpIds []string) error {
+  defer func(detailedTour *DetailedKomootTour) {
+		if err := recover(); err != nil {
+			log.Printf("panic at komoot tour %d - %s", detailedTour.ID, detailedTour.Name)
+			log.Println("panic occurred:", err)
+		}
+	}(detailedTour)
+
 	trailid := security.RandomStringWithAlphabet(core.DefaultIdLength, core.DefaultIdAlphabet)
 
 	collection, err := app.FindCollectionByNameOrId("trails")
